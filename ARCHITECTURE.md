@@ -504,7 +504,9 @@ Redaction combines configured exact terms with conservative generic patterns:
 - multi-token proper names, whose words may wrap onto the next line but never
   cross a blank line;
 - names after identity labels such as `Attendees:` or `Owner:`, which keep the
-  label, and speaker labels at the start of a line;
+  label, and speaker labels at the start of a line; email header labels at the
+  start of a line (`From:`, `To:`, `Subject:`, ...) are kept and are not taken
+  for speaker labels, and a multi-token name never runs on into one;
 - stricter titlecase/acronym handling in `strict` mode.
 
 Markdown heading lines are handled apart from the text around them, because

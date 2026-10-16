@@ -616,12 +616,20 @@ IDENTITY_LABEL = (
     r"(?:attendees?|participants?|stakeholders?|owners?|contacts?|authors?|"
     r"reviewers?|approvers?|speakers?|presenters?)"
 )
+# Standard email header labels, as in "From: avery@example.com" or "Subject:
+# Re: Budget". A hyphenated label counts only as a whole ("Reply-To").
+EMAIL_HEADER_LABEL = (
+    r"(?:from|to|cc|bcc|subject|date|sent|reply-to|sender|return-path|"
+    r"message-id|in-reply-to|references|delivered-to|received|importance)"
+)
 # Whitespace between the words of a proper name: any amount on one line, or one
 # line break so a name wrapped onto the next line still matches. A blank line
 # ends the name, and so does an identity label and its colon ("Project Owner:"
-# or a label line after a name), which the identity-line pass needs to see.
+# or a label line after a name), which the identity-line pass needs to see. A
+# line that starts with an email header label and its colon ends it as well.
 NAME_GAP = (
-    r"(?:[^\S\r\n]+|[^\S\r\n]*(?:\r\n|\r|\n)[^\S\r\n]*)"
+    r"(?:[^\S\r\n]+|[^\S\r\n]*(?:\r\n|\r|\n)[^\S\r\n]*"
+    rf"(?!(?i:{EMAIL_HEADER_LABEL})[ \t]*:))"
     rf"(?!(?i:{IDENTITY_LABEL})\b[ \t]*:)"
 )
 MULTI_PROPER_RE = re.compile(
@@ -633,6 +641,7 @@ MULTI_PROPER_RE = re.compile(
 # counts use: \r\n, \r and \n.
 HEADING_LINE_RE = re.compile(r"(?:\A|(?<=[\r\n])) {0,3}#{1,6}(?![^ \t\r\n])[^\r\n]*")
 SPEAKER_LABEL_RE = re.compile(r"(?m)^([A-Z][A-Za-z'.-]{2,})(?=[ \t]*:)")
+EMAIL_HEADER_LINE_RE = re.compile(rf"(?im)^{EMAIL_HEADER_LABEL}(?=[ \t]*:)")
 IDENTITY_LINE_RE = re.compile(rf"(?im)\b({IDENTITY_LABEL})\b([ \t]*):([ \t]*)([^\r\n]*)")
 # A name in an identity line's value. It is looser than TITLECASE_TOKEN_RE so
 # that two- and three-letter names are caught as well.

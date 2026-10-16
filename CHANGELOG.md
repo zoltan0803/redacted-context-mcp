@@ -119,6 +119,18 @@
   context length, and corrects several outdated statements.
 - Fixes `examples/claude-settings.example.json`:
   `disableBypassPermissionsMode` belongs inside `permissions`.
+- Email header labels are no longer redacted as names. The speaker-label pass
+  took any capitalized word at the start of a line before a colon for a
+  speaker's name, so in both modes `From:`, `Subject:`, `Date:`, or `Sent:`
+  became a `PERSON` placeholder, and a name that ended one line, as in
+  `To: Jordan Smith` above `Subject: Status`, ran on into the label on the
+  next line and swallowed it. Standard header labels at the start of a line
+  (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Sent`, `Reply-To`, `Sender`,
+  `Return-Path`, `Message-ID`, `In-Reply-To`, `References`, `Delivered-To`,
+  `Received`, and `Importance`, in any case) are now kept in both modes, and a
+  name no longer runs on into a line that starts with one. Email addresses in
+  the headers, and the names the other passes catch, are still redacted, and
+  the same words anywhere else are handled as before.
 
 ## 0.10.1 — 2026-10-15
 

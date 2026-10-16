@@ -24,6 +24,7 @@ from .defaults import (
     DOB_RE,
     DOMAIN_RE,
     DRIVER_ID_RE,
+    EMAIL_HEADER_LINE_RE,
     EMAIL_RE,
     GENERIC_ORG_WORDS,
     GENERIC_SECRET_RE,
@@ -576,6 +577,9 @@ class Redactor:
             lambda match: self._redact_identity_line(match, session, preserve_line_count),
             text,
         )
+        # Email header labels such as "From:" or "Subject:" at the start of a
+        # line are kept for the same reason; they are not speakers' names.
+        text = EMAIL_HEADER_LINE_RE.sub(lambda match: session.stash_allowed(match.group(0)), text)
         text = SPEAKER_LABEL_RE.sub(lambda match: stash("PERSON", match.group(1)), text)
 
         if self.mode == "strict":
