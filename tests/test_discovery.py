@@ -3,7 +3,9 @@ from __future__ import annotations
 import io
 import json
 import contextlib
+import os
 import tempfile
+import threading
 import urllib.error
 import unittest
 from argparse import Namespace
@@ -44,8 +46,11 @@ class FakeDiscoveryClient:
 class DiscoveryTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name)
-        (self.root / "context").mkdir()
+        self.root = Path(self.tmp.name) / "kb"
+        environment = patch.dict(os.environ, {"REDACTED_CONTEXT_STATE_DIR": str(Path(self.tmp.name) / "state")})
+        environment.start()
+        self.addCleanup(environment.stop)
+        (self.root / "context").mkdir(parents=True)
         (self.root / "personal").mkdir()
         (self.root / "context" / "note.md").write_text(
             "Example Customer met Alice Example from Example Partners.\n",
@@ -68,22 +73,22 @@ class DiscoveryTest(unittest.TestCase):
         self.assertEqual(result.clients, ("Example Customer",))
         self.assertEqual(result.organizations, ("Example Partners",))
         self.assertEqual(result.people, ("Alice Example", "Bob Example"))
-        self.assertEqual(result.terms, ("Project Orion",))
-        self.assertEqual(result.allow, ("pytest",))
+        self.assertEqual(result.terms, ("Project Orion", "pytest"))
+        self.assertEqual(result.allow, ())
 
     def test_parse_discovery_response_keeps_name_like_values_in_their_category(self) -> None:
         result = core.parse_discovery_response(
             '{"clients":["Example Lantern Labs","Germany","Customer"],'
             '"organizations":["Fictional Harbor Studio","Regional Director","GitHub"],'
             '"people":["Avery Example"],'
-            '"terms":["Blue Heron","pytest"],'
-            '"allow":[]}'
+            '"terms":["Blue Heron","bluefin"],'
+            '"allow":["pytest"]}'
         )
 
         self.assertEqual(result.clients, ("Example Lantern Labs",))
         self.assertEqual(result.organizations, ("Fictional Harbor Studio",))
         self.assertEqual(result.people, ("Avery Example",))
-        self.assertEqual(result.terms, ("Blue Heron",))
+        self.assertEqual(result.terms, ("Blue Heron", "bluefin"))
         self.assertEqual(result.allow, ("pytest",))
 
     def test_discover_documents_keeps_organizations_out_of_people(self) -> None:
@@ -261,19 +266,19 @@ class DiscoveryTest(unittest.TestCase):
         self.assertEqual(result.people, ("Alice Example",))
         self.assertEqual(result.terms, ())
 
-    def test_discover_documents_still_routes_model_tool_names_to_allow(self) -> None:
-        class ToolNameClient:
+    def test_discover_documents_keeps_lowercase_model_terms(self) -> None:
+        class CodenameClient:
             def extract(self, *, rel_path: str, text: str) -> core.DiscoveryResult:
                 del rel_path, text
                 return core.DiscoveryResult(terms=("Project Orion", "orion-ledger"))
 
         result = core.discover_documents(
             (core.DiscoveryDocument(path="context/note.md", text="Project Orion uses orion-ledger."),),
-            client=ToolNameClient(),  # type: ignore[arg-type]
+            client=CodenameClient(),  # type: ignore[arg-type]
         )
 
-        self.assertEqual(result.terms, ("Project Orion",))
-        self.assertEqual(result.allow, ("orion-ledger",))
+        self.assertEqual(result.terms, ("Project Orion", "orion-ledger"))
+        self.assertEqual(result.allow, ())
 
     def test_discover_entities_can_fail_closed_on_truncation(self) -> None:
         client = FakeDiscoveryClient()
@@ -346,6 +351,56 @@ exclude_dirs = ["private-cache"]
         self.assertIn('salt = "keep-me"', merged)
         self.assertIn("[github.repos.context]", merged)
         self.assertIn('owner = "private-owner"', merged)
+
+    def test_merge_adds_a_term_that_an_older_draft_put_in_allow(self) -> None:
+        merged = core.merge_discovery_toml(
+            '[redaction]\nallow = ["bluefin"]\n', core.DiscoveryResult(terms=("bluefin",))
+        )
+        self.assertIn('terms = [\n  "bluefin"\n]', merged)
+
+    def run_update(self, person: str) -> None:
+        documents = self.root / f"{person}.jsonl"
+        documents.write_text(json.dumps({"path": "a.md", "text": person}) + "\n", encoding="utf-8")
+        core.main(["--root", str(self.root), "discover-update", "--input-jsonl", str(documents)])
+
+    def test_discover_update_keeps_an_edit_made_during_the_model_call(self) -> None:
+        config = self.root / ".agent-context-redactor.toml"
+        config.write_text("[redaction]\npeople = []\n", encoding="utf-8")
+        edited = '# mine\n[redaction]\npeople = ["Avery Example"]\n'
+
+        def extract(client: object, *, rel_path: str, text: str) -> core.DiscoveryResult:
+            config.write_text(edited, encoding="utf-8")
+            return core.DiscoveryResult(people=(text,))
+
+        with patch.object(core.OllamaDiscoveryClient, "extract", extract):
+            self.run_update("Bob Example")
+        text = config.read_text(encoding="utf-8")
+        self.assertIn("# mine", text)
+        self.assertIn("Avery Example", text)
+        self.assertIn("Bob Example", text)
+
+    def test_discover_update_waits_for_another_update_to_write(self) -> None:
+        build, second = core.build_discovery_update, threading.Thread(target=self.run_update, args=("Bob Example",))
+
+        def build_while_another_update_runs(*args, **kwargs):
+            update = build(*args, **kwargs)
+            if not second.ident:
+                second.start()
+                second.join(0.5)  # it must not get past the lock before the first one has written
+            return update
+
+        def extract(client: object, *, rel_path: str, text: str) -> core.DiscoveryResult:
+            return core.DiscoveryResult(people=(text,))
+
+        with (
+            patch.object(core.OllamaDiscoveryClient, "extract", extract),
+            patch.object(core, "build_discovery_update", build_while_another_update_runs),
+        ):
+            self.run_update("Avery Example")
+            second.join(30)
+        text = (self.root / ".agent-context-redactor.toml").read_text(encoding="utf-8")
+        self.assertIn("Avery Example", text)
+        self.assertIn("Bob Example", text)
 
     def test_discover_update_classifies_jsonl_and_writes_config(self) -> None:
         input_path = self.root / "documents.jsonl"
