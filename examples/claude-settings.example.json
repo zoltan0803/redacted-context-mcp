@@ -16,7 +16,7 @@
     ],
     "allow": [
       "mcp__redacted_context__redctx_*"
-    ]
-  },
-  "disableBypassPermissionsMode": "disable"
+    ],
+    "disableBypassPermissionsMode": "disable"
+  }
 }

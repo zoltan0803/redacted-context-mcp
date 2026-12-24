@@ -26,7 +26,10 @@ claim of hard OS isolation.
 ## Output Safety
 
 - Configured private values must not appear in CLI output, MCP tool content,
-  MCP resources, errors, paths, metadata, or logs.
+  MCP resources, errors, paths, metadata, or logs. The operator commands
+  `discover`, `discover-update`, and `rehydrate` handle raw values by design:
+  their output and errors can contain names, so keep them and the logs of hooks
+  that run them away from the agent.
 - Source adapters return raw content plus opaque references and do not import
   the redaction layer. Every content field they yield (file text and paths,
   issue titles, bodies, labels, states, and timestamps) is redacted by the
@@ -67,7 +70,9 @@ claim of hard OS isolation.
   match through the regex engine's simple case folding, and only where the
   neighbouring characters are not ASCII letters or digits (strictly ASCII:
   `İ`, `ı`, `ſ`, or the Kelvin sign next to a value do not block a match).
-  Configured terms use the same boundaries, except that their guard is
+  Configured terms use the same boundaries, except that they also match
+  right after an escaped `\n`, `\r`, or `\t` and in every form a file can
+  store their accents in (NFC, NFD, or JSON escapes), and that their guard is
   case-insensitive and so also treats those four letters as word
   characters. Case variants that simple case folding does not equate
   (`Weiß` and `WEISS`) are redacted only when each is nominated. Beyond
@@ -175,7 +180,7 @@ claim of hard OS isolation.
   The config is never served, and no other persisted store of raw values is
   created.
 - Discovery's alias proposals are review-only in `redctx discover`. Every
-  proposed value occurs in the sampled source, and every proposal passes the
+  proposed alias occurs in the sampled source, and every proposal passes the
   same checks as a hand-written group, against the draft or the merged lists,
   before it is written. Invalid, unsourced, or conflicting proposals are
   dropped and only counted; their values never appear in output or errors.

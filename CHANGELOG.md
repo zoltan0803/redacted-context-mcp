@@ -1,5 +1,38 @@
 # Changelog
 
+## Unreleased
+
+- Fixes a leak of configured clients, organizations, people, and terms right
+  after an escaped line break or tab. In JSON such as a chat export,
+  `{"text": "hi\nAcme Foods"}` stayed readable, because the `n` of `\n` counted
+  as part of the word.
+- Fixes a leak of configured names with accents when a file stores the accents
+  differently. A configured `Éva Kovács` now also matches decomposed accents
+  (usual in macOS file names and some PDFs) and JSON escapes
+  (`\u00c9va Kov\u00e1cs`). Each stored form has its own placeholder, so it
+  restores exactly as written; only the usual form is linked to an alias group.
+- In such text a configured name is now replaced on its own, as elsewhere. A
+  word after it that used to be hidden together with half of the name, such as
+  `Smith` in `hi\nJordan Whitfield Smith`, stays readable in balanced mode.
+- Fixes private lowercase names being lost in discovery. A single word that the
+  model listed as private, such as the code name `bluefin`, was taken for the
+  name of a tool: `discover` drafted it into `allow`, and `discover-update` left
+  it out. It now stays in `terms`. If an earlier version drafted your config,
+  check `allow` for such names and move them to `terms`.
+- Fixes `discover-update` losing names when two updates overlap, or when the
+  config is edited during the model call. It now reads the config after the
+  model has answered, and locks it until the result is written. The lock file
+  needs a writable state directory, where the vault salt is kept too.
+- Never serves or writes any file named like `.env*`, as documented, or files in
+  a folder with such a name directly under the root. Only `.env` and `.env.*`
+  were covered, so `.envrc` or `.env-prod` could be read.
+- Adds `examples/update_config.py`, a folder watcher and git push hook around
+  `discover-update`. The documentation now explains how to keep the config
+  current, what an automatic update leaves out, and how to set the model's
+  context length, and corrects several outdated statements.
+- Fixes `examples/claude-settings.example.json`:
+  `disableBypassPermissionsMode` belongs inside `permissions`.
+
 ## 0.10.1 — 2026-10-15
 
 - A run of capitalized words redacted as one proper name no longer crosses a
