@@ -68,7 +68,8 @@ class NeverServeTest(unittest.TestCase):
         )
         (self.root / "extra-terms.txt").write_text(f"{PERSON_NAME}\n", encoding="utf-8")
         (self.root / "notes.md").write_text(f"{PERSON_NAME} overview.\n", encoding="utf-8")
-        (self.root / ".env").write_text("PASSWORD=super-secret-value\n", encoding="utf-8")
+        for name in (".env", ".env.local", ".envrc", ".env-prod"):
+            (self.root / name).write_text("PASSWORD=super-secret-value\n", encoding="utf-8")
         (self.root / "server.key").write_text("-----BEGIN PRIVATE KEY-----\n", encoding="utf-8")
         (self.root / "server.pem").write_text("cert\n", encoding="utf-8")
         self.addCleanup(self.tmp.cleanup)
@@ -86,6 +87,9 @@ class NeverServeTest(unittest.TestCase):
             ".agent-context-redactor.toml",
             "extra-terms.txt",
             ".env",
+            ".env.local",
+            ".envrc",
+            ".ENV-prod",
             "server.key",
             "server.pem",
         ):

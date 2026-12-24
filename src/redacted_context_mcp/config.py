@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import re
 import secrets
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
-from typing import BinaryIO, Iterable
+from typing import BinaryIO, ContextManager, Iterable
 
 try:
     import tomllib
@@ -527,7 +528,13 @@ def exclusive_file_lock(path: Path) -> Iterable[BinaryIO]:
             import msvcrt
 
             handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+            while True:
+                try:
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+                    break
+                except OSError as exc:  # it gives up after about 10 seconds
+                    if exc.errno != errno.EDEADLK:
+                        raise
             try:
                 yield handle
             finally:
@@ -541,6 +548,14 @@ def exclusive_file_lock(path: Path) -> Iterable[BinaryIO]:
                 yield handle
             finally:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def config_update_lock(config_path: Path) -> ContextManager[BinaryIO]:
+    """Lets one process at a time read, merge and write ``config_path``.
+
+    The lock file is empty and stays in the state directory.
+    """
+    return exclusive_file_lock(vault_salt_path(config_path).with_suffix(".lock"))
 
 
 def dedupe(values: Iterable[str]) -> tuple[str, ...]:

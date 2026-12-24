@@ -10,7 +10,9 @@ Prefer these MCP tools:
 - `redctx_read`
 - `redctx_search`
 - `redctx_stat`
+- `redctx_retrieve`
 - `redctx_bundle`
+- `redctx_refresh_index` (after an `Unknown path id` error)
 - `redctx_doctor`
 - `redctx_github_repos`
 - `redctx_github_list_issues`
