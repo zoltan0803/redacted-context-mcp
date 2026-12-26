@@ -606,6 +606,9 @@ class DetectorDiscoveryTest(unittest.TestCase):
         self.state = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.addCleanup(self.state.cleanup)
+        environment = patch.dict(os.environ, {"REDACTED_CONTEXT_STATE_DIR": self.state.name})
+        environment.start()
+        self.addCleanup(environment.stop)
         base = Path(self.tmp.name)
         self.root = base / "kb"
         (self.root / "context").mkdir(parents=True)
@@ -751,8 +754,7 @@ class DetectorDiscoveryTest(unittest.TestCase):
         self.assertCountEqual(section["people"], ["Avery Example", "Morgan Sample"])
         self.assertEqual(section["clients"], [])
 
-    # Lowercase codenames match the tool/package-name heuristic that sends
-    # model-drafted terms to ``allow``; detector-tagged values must stay terms.
+    # Lowercase codenames look like tool names, but must stay terms.
     CODENAME_TEXT = "The zorblax rollout depends on orion-ledger exports.\n"
     CODENAMES = ("zorblax", "orion-ledger")
 

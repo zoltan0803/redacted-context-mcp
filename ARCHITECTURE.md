@@ -371,18 +371,11 @@ detectors.
 ORG to organizations, CLIENT to clients, SENSITIVE and ENTITY to terms; other
 categories are already covered by the baseline regexes; post-processing may
 drop values, but never moves a value into another of these buckets or to
-`allow`). Only the discover
-subcommands' own `--detector` (argparse dest `subcommand_detector`) selects
-detector discovery; the global `--detector` configures serving, and `--model`
-or `--endpoint` combined with the subcommand `--detector` is an error. The
-client sets `route_tool_names = False`, which both its own post-processing pass
-and the merge pass in `discover_entities`/`discover_documents` honour (the
-merge pass reads the attribute from the client, defaulting to `True`), so a
-lowercase detector term is never moved to `allow` by the tool/package-name
-heuristic: an allow-listed value is also exempt from detector nominations at
-serving time, so the move would disable the operator's own rule. The
-bridge lives in `discovery.py` so `detectors.py` stays a leaf module that
-`redaction.py` can import without pulling in sources.
+`allow`). Only the discover subcommands' own `--detector` (argparse dest
+`subcommand_detector`) selects detector discovery; the global `--detector`
+configures serving, and `--model` or `--endpoint` combined with the subcommand
+`--detector` is an error. The bridge lives in `discovery.py` so `detectors.py`
+stays a leaf module that `redaction.py` can import without pulling in sources.
 
 ### Adding a Detector
 
@@ -559,8 +552,9 @@ including path redaction, truncation, retrieval tokens, and rehydration)
 accepts the optional suffix.
 
 Discovery can propose groups. `DiscoveryResult.aliases` carries proposals
-whose values all occur in the sampled source (model suggestions under an
-`aliases` key must occur as whole words in their own file), and
+whose aliases all occur in the sampled source (model suggestions under an
+`aliases` key must occur as whole words in their own file; in `discover-update`
+the canonical name may come from the existing or seed config instead), and
 `DiscoveryResult.dropped_aliases` counts what was dropped; `as_dict()` stays
 the term buckets only. `propose_alias_groups` in `discovery.py` adds the
 deterministic proposals (standalone, unambiguous first names and email local
@@ -588,6 +582,11 @@ instead of rotating aliases silently. `redctx doctor` reports the salt source.
 `redctx discover` can draft that file with a local Ollama model. It is a setup
 command for a human operator, not an MCP tool, because its output intentionally
 contains raw sensitive terms.
+
+`redctx discover-update` reads the config only after the model has answered,
+and holds `config.config_update_lock` from that read until the merged file has
+replaced it, so an update keeps what a simultaneous one added. The empty lock
+file is in the state directory, next to the salts.
 
 The MCP server probes config and term-file metadata before tool execution and
 resource listing/reads. Unchanged requests keep the existing policy and cache.

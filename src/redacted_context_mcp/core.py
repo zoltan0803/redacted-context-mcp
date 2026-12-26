@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Mapping
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 
@@ -24,6 +25,7 @@ if __package__ in {None, ""}:  # pragma: no cover - direct script execution
 
 from .config import (
     as_string_list,
+    config_update_lock,
     dedupe,
     derive_root_terms,
     expand_person_terms,
@@ -79,7 +81,6 @@ from .discovery import (
     is_country_or_region_only,
     is_generic_discovery_term,
     is_generic_org_value,
-    is_likely_tool_or_package_name,
     is_name_token,
     is_probable_person,
     is_public_or_allowed_term,
@@ -1138,9 +1139,10 @@ def command_discover_update(
             args.output_config or LOCAL_CONFIG,
             allow_missing=True,
         )
-        existing_text = (
-            config_path.read_text(encoding="utf-8-sig") if config_path.exists() else ""
-        )
+
+        def read_config() -> str:
+            return config_path.read_text(encoding="utf-8-sig") if config_path.exists() else ""
+
         seed_text = None
         if args.seed_config:
             seed_path = resolve_under_root(ctx.root, args.seed_config)
@@ -1148,7 +1150,7 @@ def command_discover_update(
         # Discovered alias groups are merged only on explicit request: a
         # wrong link would tell the agent that two people are one.
         include_aliases = getattr(args, "include_discovered_aliases", False)
-        alias_people = config_people(seed_text, existing_text) if include_aliases else ()
+        alias_people = config_people(seed_text, read_config()) if include_aliases else ()
 
         if documents and detectors:
             # Local detectors replace the Ollama model; no network call is made.
@@ -1176,13 +1178,19 @@ def command_discover_update(
             )
         else:
             result = DiscoveryResult()
-        update = build_discovery_update(
-            existing_text,
-            result,
-            seed_text=seed_text,
-            include_discovered_allow=args.include_discovered_allow,
-            include_discovered_aliases=include_aliases,
-        )
+        preview = args.dry_run or args.check
+        # Read only now, and locked until written: another update or an edit may
+        # have changed the config while the model was working.
+        with nullcontext() if preview else config_update_lock(config_path):
+            update = build_discovery_update(
+                read_config(),
+                result,
+                seed_text=seed_text,
+                include_discovered_allow=args.include_discovered_allow,
+                include_discovered_aliases=include_aliases,
+            )
+            if not preview:
+                write_discovery_update(config_path, update)
     except (OSError, ValueError, OperationLimitError) as exc:
         raise SystemExit(str(exc)) from exc
 
@@ -1193,7 +1201,6 @@ def command_discover_update(
         print(f"config_current: {str(not update.changed).lower()}")
         return 1 if update.changed else 0
 
-    write_discovery_update(config_path, update)
     counts = {key: len(values) for key, values in result.as_dict().items() if key != "allow"}
     print(f"documents: {len(documents)}")
     if detectors:
@@ -1707,7 +1714,7 @@ def main(argv: list[str] | None = None) -> int:
     args.loaded_discovery_detectors = discovery
     if args.func is command_discover_update:
         # Hook-facing discovery updates do not read redacted context and must
-        # not require or initialize vault-salt state.
+        # not require or initialize a vault salt.
         return command_discover_update(
             args,
             RedactedContext(root, RedactionConfig()),
