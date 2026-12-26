@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 — 2026-12-26
 
 - Adds a read-only local mail source. `[mail.sources.<alias>]` tables name an
   mbox file, a Maildir directory, or `.eml` files under a neutral alias, with
