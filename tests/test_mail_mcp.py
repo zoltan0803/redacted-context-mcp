@@ -236,7 +236,10 @@ class MailTestBase(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.outside_tmp = tempfile.TemporaryDirectory()
         self.state_tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name).resolve()
+        # A fixed name: root name parts and their acronym are client terms, and
+        # a random one such as ``tmp_hab_ecd`` would redact the word "the".
+        self.root = Path(self.tmp.name).resolve() / "mailroot"
+        self.root.mkdir()
         self.outside = Path(self.outside_tmp.name).resolve()
         self.env_patch = patch.dict(os.environ, {"REDACTED_CONTEXT_STATE_DIR": self.state_tmp.name})
         self.env_patch.start()
