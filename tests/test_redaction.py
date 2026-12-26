@@ -372,5 +372,87 @@ class ConfiguredTermFormsTest(unittest.TestCase):
         self.assertEqual(Redactor(self.CONFIG, mode="balanced").redact(text), text)
 
 
+class EmailHeaderLabelTest(unittest.TestCase):
+    HEADERS = (
+        ("From", "avery.example@example.com"),
+        ("To", "avery.sample@example.com"),
+        ("Cc", "jordan@example.com"),
+        ("Bcc", "kim@example.com"),
+        ("Subject", "Q3 budget review"),
+        ("Date", "Tue, 14 Oct 2026"),
+        ("Sent", "Tuesday, October 14, 2026"),
+        ("Reply-To", "avery.example@example.com"),
+    )
+
+    def config(self) -> RedactionConfig:
+        return RedactionConfig(salt="test-salt", people=["Avery Example", "Avery Sample"])
+
+    def test_header_labels_are_kept_and_addresses_redacted(self) -> None:
+        text = "".join(f"{label}: {value}\n" for label, value in self.HEADERS)
+        for mode in ("balanced", "strict"):
+            with self.subTest(mode=mode):
+                redactor = Redactor(self.config(), mode=mode)
+                lines = redactor.redact(text).splitlines()
+
+                self.assertEqual(len(lines), len(self.HEADERS))
+                for line, (label, value) in zip(lines, self.HEADERS):
+                    self.assertTrue(line.startswith(f"{label}: "), line)
+                    if "@" in value:
+                        self.assertEqual(line, f"{label}: {redactor.placeholder('EMAIL', value)}")
+                self.assertNotIn("@example.com", "\n".join(lines))
+                self.assertNotIn("[PERSON_", "\n".join(lines))
+
+    def test_upper_case_header_label_is_kept(self) -> None:
+        for mode in ("balanced", "strict"):
+            with self.subTest(mode=mode):
+                redactor = Redactor(self.config(), mode=mode)
+                email = redactor.placeholder("EMAIL", "kim@example.com")
+
+                self.assertEqual(redactor.redact("FROM: kim@example.com\n"), f"FROM: {email}\n")
+
+    def test_names_and_speaker_labels_are_still_redacted(self) -> None:
+        text = "From: kim@example.com\nAvery Example wrote the draft and Avery Sample reviewed it.\nJordan: sounds good.\n"
+        for mode in ("balanced", "strict"):
+            with self.subTest(mode=mode):
+                redactor = Redactor(self.config(), mode=mode)
+
+                self.assertEqual(
+                    redactor.redact(text),
+                    f"From: {redactor.placeholder('EMAIL', 'kim@example.com')}\n"
+                    f"{redactor.placeholder('PERSON', 'Avery Example')} wrote the draft and "
+                    f"{redactor.placeholder('PERSON', 'Avery Sample')} reviewed it.\n"
+                    f"{redactor.placeholder('PERSON', 'Jordan')}: sounds good.\n",
+                )
+
+    def test_name_ending_a_line_does_not_swallow_the_next_header_label(self) -> None:
+        for mode in ("balanced", "strict"):
+            with self.subTest(mode=mode):
+                redactor = Redactor(self.config(), mode=mode)
+                person = redactor.placeholder("PERSON", "Jordan Smith")
+                email = redactor.placeholder("EMAIL", "kim@example.com")
+
+                self.assertEqual(
+                    redactor.redact("To: Jordan Smith\nSubject: status\n"),
+                    f"To: {person}\nSubject: status\n",
+                )
+                self.assertTrue(
+                    redactor.redact("Regards,\nJordan Smith\nFrom: kim@example.com\n").endswith(
+                        f",\n{person}\nFrom: {email}\n"
+                    )
+                )
+
+    def test_header_words_elsewhere_are_unchanged(self) -> None:
+        text = "We met Jordan Smith\nFrom the start it went well.\n"
+        balanced = Redactor(self.config(), mode="balanced")
+        person = balanced.placeholder("PERSON", "Jordan Smith\nFrom")
+
+        self.assertEqual(balanced.redact(text), f"We met {person} the start it went well.\n")
+        strict = Redactor(self.config(), mode="strict")
+        self.assertEqual(
+            strict.redact("I sent the Subject line.\n"),
+            f"I sent the {strict.placeholder('ENTITY', 'Subject')} line.\n",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
