@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
+import unicodedata
 import unittest
 
-from redacted_context_mcp.defaults import HEADING_LINE_RE
+from redacted_context_mcp.defaults import HEADING_LINE_RE, PLACEHOLDER_RE
 from redacted_context_mcp.models import RedactionConfig
 from redacted_context_mcp.paths import path_id
 from redacted_context_mcp.redaction import Redactor
@@ -318,6 +320,56 @@ class IdentityLabelTest(unittest.TestCase):
                     redactor.redact("Avery: thanks, all good\n"),
                     f"{redactor.placeholder('PERSON', 'Avery')}: thanks, all good\n",
                 )
+
+
+class ConfiguredTermFormsTest(unittest.TestCase):
+    CONFIG = RedactionConfig(
+        salt="test-salt",
+        clients=("Acme Foods",),
+        people=("Éva Kovács", unicodedata.normalize("NFD", "İpek Şahin"), "Jordan Whitfield"),
+        allow=("May",),
+    )
+
+    def check(self, text: str, *, categories: list[str], shown: str) -> None:
+        """``text`` keeps only ``shown`` besides its placeholders, and restores exactly."""
+        for mode in ("balanced", "strict"):
+            with self.subTest(text=text, mode=mode):
+                redactor = Redactor(self.CONFIG, mode=mode)
+                redacted = redactor.redact(text)
+                self.assertEqual([match[1:].split("_")[0] for match in PLACEHOLDER_RE.findall(redacted)], categories)
+                self.assertEqual(PLACEHOLDER_RE.sub("", redacted), shown)
+                values = redactor.rehydration_map()
+                self.assertEqual(PLACEHOLDER_RE.sub(lambda match: values[match[0]], redacted), text)
+
+    def test_right_after_an_escaped_line_break_or_tab(self) -> None:
+        for escape in (r"\n", r"\r\n", r"\t"):
+            self.check(
+                f'{{"text": "hi{escape}Jordan Whitfield{escape}acme foods"}}',
+                categories=["PERSON", "CLIENT"],
+                shown=f'{{"text": "hi{escape}{escape}"}}',
+            )
+
+    def test_accents_in_every_stored_form(self) -> None:
+        for name in ("Éva Kovács", "éva kovács", "ÉVA KOVÁCS", "İpek Şahin"):
+            text = f"ask {name} now"
+            decomposed = unicodedata.normalize("NFD", text)
+            for form in (text, decomposed, json.dumps(text), json.dumps(decomposed), json.dumps(f"hi\n{text}")):
+                stored = form[form.index("ask ") + 4 : form.index(" now")]
+                self.check(form, categories=["PERSON"], shown=form.replace(stored, ""))
+        for form in ("NFC", "NFD"):
+            path = unicodedata.normalize(form, "notes/éva_kovács.md")
+            self.assertRegex(Redactor(self.CONFIG, mode="balanced").redact_path(path), r"/\[PERSON_[0-9a-f]{32}\]\.md$")
+
+    def test_the_longest_term_wins_however_it_is_stored(self) -> None:
+        short, long = unicodedata.normalize("NFD", "Société Générale"), "Société Générale SA"
+        redactor = Redactor(RedactionConfig(salt="test-salt", organizations=(short, long)), mode="balanced")
+        self.assertRegex(redactor.redact(f"paid {long} today"), r"^paid \[ORG_[0-9a-f]{32}\] today$")
+
+    def test_a_capital_after_a_backslash_is_part_of_the_name(self) -> None:
+        # DOMAIN\\user is not an escape, neither for allowed nor for configured words.
+        self.assertNotIn("TMAY", Redactor(self.CONFIG, mode="strict").redact(r"login CORP\TMAY failed"))
+        text = r"login corp\NACME foods"
+        self.assertEqual(Redactor(self.CONFIG, mode="balanced").redact(text), text)
 
 
 if __name__ == "__main__":

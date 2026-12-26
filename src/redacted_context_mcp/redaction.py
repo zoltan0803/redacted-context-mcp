@@ -5,9 +5,11 @@ from __future__ import annotations
 import bisect
 import hashlib
 import hmac
+import json
 import re
 import string
 import threading
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Callable, Iterable
 
@@ -415,7 +417,7 @@ class Redactor:
         self.literal_patterns: list[tuple[str, re.Pattern[str]]] = []
         for category, terms in stages:
             filtered = [term for term in terms if term.casefold() not in RESERVED_PLACEHOLDER_WORDS]
-            pattern = compile_terms_pattern(filtered, dispatch=dispatch)
+            pattern = compile_terms_pattern(filtered, sensitive=True, dispatch=dispatch)
             if pattern is not None:
                 self.literal_patterns.append((category, pattern))
         self._configured_categories: dict[str, str] | None = None
@@ -1171,20 +1173,51 @@ def compile_literal_pattern(term: str) -> re.Pattern[str] | None:
     return compile_terms_pattern([term])
 
 
-def compile_terms_pattern(terms: object, *, dispatch: bool = False) -> re.Pattern[str] | None:
-    """Compile one case-insensitive, word-bounded matcher for literal terms, longest first.
+def stored_forms(token: str) -> str:
+    """A pattern for ``token`` however a file stores its accented letters.
+
+    That is as one character (NFC), as a letter and a combining accent (NFD,
+    usual on macOS), or as JSON escapes such as ``\\u00e9``. Escapes are listed
+    for both cases, because IGNORECASE does not know that they are letters.
+    """
+    pattern = ""
+    for letter in re.findall(r"(?s).[\u0300-\u036f]*", token):
+        if letter.isascii():
+            pattern += re.escape(letter)
+            continue
+        forms: dict[str, None] = {}
+        for form in (letter, unicodedata.normalize("NFC", letter), unicodedata.normalize("NFD", letter)):
+            for cased in (form, form.lower(), form.upper()):
+                if len(cased) == len(form):
+                    forms[re.escape(cased)] = None
+                    forms[re.escape(json.dumps(cased)[1:-1])] = None
+        pattern += f"(?:{'|'.join(forms)})"
+    return pattern
+
+
+def compile_terms_pattern(
+    terms: object, *, sensitive: bool = False, dispatch: bool = False
+) -> re.Pattern[str] | None:
+    """One case-insensitive matcher for whole ``terms``, longest first.
+
+    ``sensitive`` terms also match in their ``stored_forms`` and right after
+    an escaped line break or tab, as in the JSON string "hi\\nAcme". Terms on
+    the allow list do not, since a match there leaves text readable.
 
     With ``dispatch``, alternatives are grouped by the lower-case form of
     their first character behind a lookahead on those characters, so each
     position tries only the alternatives that can start there. That keeps
     thousands of terms (harvested mail identities) fast; the regex engine
     otherwise enters every case-insensitive alternative at every position.
-    Within a group the longest-first order is kept, so the matches are the
-    same except where case-insensitive matching equates first characters
-    whose lower-case forms differ (``ſ`` and ``s``): another term may then
-    win there, and the text is redacted either way.
+    A ``sensitive`` term whose first letter is not plain ASCII can start with
+    other characters in its stored forms (a decomposed letter or an escape),
+    so it joins a group without a lookahead. Within a group the longest-first
+    order is kept, so the matches are the same except where case-insensitive
+    matching equates first characters whose lower-case forms differ (``ſ``
+    and ``s``): another term may then win there, and the text is redacted
+    either way.
     """
-    parts: list[tuple[str, str]] = []
+    parts: list[tuple[int, str, str | None]] = []
     seen: set[str] = set()
     for term in terms:
         cleaned = str(term).strip()
@@ -1194,26 +1227,42 @@ def compile_terms_pattern(terms: object, *, dispatch: bool = False) -> re.Patter
         if key in seen:
             continue
         seen.add(key)
+        pattern_for = stored_forms if sensitive else re.escape
         raw_tokens = [part for part in re.split(r"[ \t_-]+", cleaned) if part]
         if raw_tokens:
-            parts.append((r"[ \t_-]+".join(re.escape(token) for token in raw_tokens), raw_tokens[0][0]))
+            if sensitive:
+                # The first letter with its combining accents, as stored_forms
+                # splits it; only a plain ASCII letter has a single first form.
+                first: str | None = re.match(r"(?s).[\u0300-\u036f]*", raw_tokens[0]).group()
+                if not first.isascii():
+                    first = None
+            else:
+                first = raw_tokens[0][0]
+            # Composed, so that separate accents do not count as length.
+            parts.append((
+                len(unicodedata.normalize("NFC", key)),
+                r"[ \t_-]+".join(pattern_for(token) for token in raw_tokens),
+                first,
+            ))
     if not parts:
         return None
-    parts.sort(key=lambda part: len(part[0]), reverse=True)
+    parts.sort(key=lambda part: part[0], reverse=True)
     if dispatch:
-        groups: dict[str, tuple[set[str], list[str]]] = {}
-        for part, first in parts:
-            starts, members = groups.setdefault(first.lower(), (set(), []))
-            starts.add(first)
-            members.append(part)
+        groups: dict[str | None, tuple[set[str], list[str]]] = {}
+        for _length, pattern, first in parts:
+            starts, members = groups.setdefault(None if first is None else first.lower(), (set(), []))
+            if first is not None:
+                starts.add(first)
+            members.append(pattern)
         body = "|".join(
-            f"(?=(?:{'|'.join(re.escape(first) for first in sorted(starts))}))"
-            f"(?:{'|'.join(f'(?:{part})' for part in members)})"
+            (f"(?=(?:{'|'.join(re.escape(first) for first in sorted(starts))}))" if starts else "")
+            + f"(?:{'|'.join(f'(?:{pattern})' for pattern in members)})"
             for starts, members in groups.values()
         )
     else:
-        body = "|".join(f"(?:{part})" for part, _first in parts)
-    return re.compile(rf"(?<![A-Za-z0-9])(?:{body})(?![A-Za-z0-9])", re.IGNORECASE)
+        body = "|".join(f"(?:{pattern})" for _length, pattern, _first in parts)
+    start = r"(?<![A-Za-z0-9](?<!(?-i:\\[nrt])))" if sensitive else "(?<![A-Za-z0-9])"
+    return re.compile(rf"{start}(?:{body})(?![A-Za-z0-9])", re.IGNORECASE)
 
 
 WHITESPACE_RUN_PATTERN = r"\s+"
