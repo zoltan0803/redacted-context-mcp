@@ -45,8 +45,7 @@ SYSTEM_CA_CANDIDATES = (
 NEVER_SERVE_GLOBS = frozenset(
     {
         LOCAL_CONFIG,
-        ".env",
-        ".env.*",
+        ".env*",
         "*.crt",
         "*.key",
         "*.pem",
@@ -72,8 +71,7 @@ DEFAULT_EXCLUDE_DIRS = {
 
 DEFAULT_EXCLUDE_GLOBS = {
     LOCAL_CONFIG,
-    ".env",
-    ".env.*",
+    ".env*",
     "*.crt",
     "*.docx",
     "*.key",

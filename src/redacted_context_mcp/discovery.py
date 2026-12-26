@@ -61,14 +61,7 @@ if TYPE_CHECKING:
 
 
 class DiscoveryClient(Protocol):
-    """Minimal client contract accepted by the document discovery API.
-
-    A client may also set an optional ``route_tool_names`` attribute. When it
-    is false, the merge pass in ``discover_entities`` and
-    ``discover_documents`` keeps lowercase tool/package-like terms in
-    ``terms`` instead of moving them to ``allow``. Clients without the
-    attribute keep the default model behaviour (routing enabled).
-    """
+    """Minimal client contract accepted by the document discovery API."""
 
     def extract(self, *, rel_path: str, text: str) -> DiscoveryResult: ...
 
@@ -93,14 +86,8 @@ class DetectorDiscoveryClient:
     Lets ``redctx discover --detector ...`` and ``discover-update`` draft
     redaction terms from a local detector instead of an Ollama model. Values
     go through the same cleaning, post-processing, and source filtering as
-    model output, except that detector terms are never routed to ``allow``.
-    Detector failures surface as ``"Detector failed."``.
+    model output. Detector failures surface as ``"Detector failed."``.
     """
-
-    # Detector categories are authoritative, and an allow-listed value is also
-    # exempt from detector nominations at serving time, so routing a detector
-    # span to ``allow`` would disable the operator's own rule.
-    route_tool_names = False
 
     def __init__(self, *detectors: Detector, postprocess: bool = True) -> None:
         if not detectors:
@@ -118,7 +105,7 @@ class DetectorDiscoveryClient:
                     buckets[key].append(text[span.start : span.end])
         result = DiscoveryResult(**{key: clean_discovered_terms(values) for key, values in buckets.items()})
         if self.postprocess:
-            result = postprocess_discovery_result(result, route_tool_names=self.route_tool_names)
+            result = postprocess_discovery_result(result)
         return filter_discovery_to_source(result, text)
 
 
@@ -425,11 +412,7 @@ def discover_documents(
         result = client.extract(rel_path=document.path, text=document.text)
         results.append(filter_discovery_to_source(result, document.text))
         texts.append(document.text)
-    merged = merge_discovery_results(
-        results,
-        postprocess=postprocess,
-        route_tool_names=getattr(client, "route_tool_names", True),
-    )
+    merged = merge_discovery_results(results, postprocess=postprocess)
     if not propose_aliases:
         return merged
     alias_people = tuple(alias_people)
@@ -500,7 +483,6 @@ def postprocess_discovery_result(
     result: DiscoveryResult,
     *,
     include_single_names: bool = False,
-    route_tool_names: bool = True,
 ) -> DiscoveryResult:
     buckets: dict[str, list[str]] = {key: [] for key in DISCOVERY_KEYS}
 
@@ -509,9 +491,7 @@ def postprocess_discovery_result(
         if cleaned:
             buckets[key].append(cleaned)
 
-    # Cleanup drops values and, when route_tool_names is on (detector clients turn it off),
-    # routes tool-like terms to allow, but it never moves a value between clients,
-    # organizations, people and terms.
+    # Cleanup drops values but never moves one to another key.
     for value in result.clients:
         if should_drop_discovered_value(value):
             continue
@@ -544,9 +524,7 @@ def postprocess_discovery_result(
             continue
         if is_public_or_allowed_term(value):
             continue
-        if route_tool_names and is_likely_tool_or_package_name(value):
-            add("allow", value)
-        elif is_generic_discovery_term(value):
+        if is_generic_discovery_term(value):
             continue
         else:
             add("terms", value)
@@ -593,11 +571,6 @@ def should_drop_discovered_value(value: str) -> bool:
 def is_public_or_allowed_term(value: str) -> bool:
     key = normalize_discovery_value(value).casefold()
     return key in {term.casefold() for term in DEFAULT_ALLOW_TERMS}
-
-
-def is_likely_tool_or_package_name(value: str) -> bool:
-    value = normalize_discovery_value(value)
-    return bool(re.fullmatch(r"[a-z][a-z0-9._-]{2,30}", value))
 
 
 def is_country_or_region_only(value: str) -> bool:
@@ -657,7 +630,6 @@ def merge_discovery_results(
     results: Iterable[DiscoveryResult],
     *,
     postprocess: bool = True,
-    route_tool_names: bool = True,
 ) -> DiscoveryResult:
     merged: dict[str, list[str]] = {key: [] for key in DISCOVERY_KEYS}
     aliases: list[tuple[str, tuple[str, ...]]] = []
@@ -678,7 +650,7 @@ def merge_discovery_results(
     )
     if not postprocess:
         return result
-    return postprocess_discovery_result(result, route_tool_names=route_tool_names)
+    return postprocess_discovery_result(result)
 
 
 # Words that are never proposed as a standalone first-name alias: linking
@@ -896,11 +868,7 @@ def discover_entities(
         )
         texts.append(text)
     return draft_alias_groups(
-        merge_discovery_results(
-            results,
-            postprocess=postprocess,
-            route_tool_names=getattr(client, "route_tool_names", True),
-        ),
+        merge_discovery_results(results, postprocess=postprocess),
         texts,
         propose=propose_aliases,
         known_people=known_people,
@@ -1257,7 +1225,6 @@ def discover_mail_entities(
     merged = merge_discovery_results(
         results,
         postprocess=postprocess,
-        route_tool_names=getattr(client, "route_tool_names", True),
     )
     header_groups: tuple[tuple[str, tuple[str, ...]], ...] = ()
     header_dropped = 0

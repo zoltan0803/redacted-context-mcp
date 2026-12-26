@@ -200,6 +200,11 @@ URLs, phone numbers, domains, secrets, and some names, but project-specific
 client names and codenames may be missed. To avoid Ollama, create the config
 manually using the [Local Redaction Config](#local-redaction-config) example.
 
+`discover` writes the first draft only. After that, let a folder watcher or a
+git push hook run `redctx discover-update`, which reads just the new files and
+adds their names to the config. A ready script for both is in
+[Automate Incremental Config Updates](#automate-incremental-config-updates).
+
 The server waits for an MCP client on standard input; press Ctrl-C if you start
 it directly in a terminal. For a no-credentials walkthrough using fictional
 data, see the [self-contained quick-start demo](examples/quickstart/README.md).
@@ -311,8 +316,9 @@ is intended to preserve.
   private source root.
 - Local ignored redaction config for exact client, person, organization, and
   project terms.
-- Optional local-LLM discovery command to draft that config from private files
-  without sending content to Claude or a hosted model.
+- Optional local-LLM discovery: `discover` drafts that config from private files
+  and `discover-update` keeps it current as files are added, without sending
+  content to Claude or a hosted model.
 - No runtime Python dependencies.
 - Optional local DOCX, PPTX, PDF, XLSX, and XLS extraction using Microsoft MarkItDown.
 - Ranked multi-word passage retrieval with opaque references and line citations.
@@ -690,7 +696,8 @@ value must disappear. An existing directory is refused even with `overwrite`.
 
 ## CLI Fallback
 
-The CLI is useful for smoke tests or clients without MCP:
+The CLI is useful for smoke tests or clients without MCP. `context` stands for
+a folder in your private root:
 
 ```sh
 redctx --root ../source-private doctor
@@ -823,9 +830,21 @@ repo = "private-context-repo"
 token_env = "GITHUB_TOKEN"
 ```
 
+Configured values match in any letter case, right after an escaped line break or
+tab in a string (`hi\nAcme`), and however a file stores their accents: `é` as one
+character, as `e` and a combining accent, or as `\u00e9`. Each stored form has its
+own placeholder, so it restores exactly.
+
 The tool also derives likely aliases from the private source folder name and
 accepts additional comma- or newline-separated terms through
 `REDACTED_CONTEXT_TERMS`.
+
+Three more keys are allowed under `[redaction]`. `exclude_dirs` and
+`exclude_globs` hide more folders and files from every tool, in addition to
+the built-in ones such as `.git`, `.claude`, `venv`, `node_modules`, and
+`personal`; `--include-private` shows them all again.
+`detector_profile = "extended"` also redacts identifiers such as IBANs, IPv6 and
+MAC addresses, `Key=value;` connection strings, and passport numbers.
 
 The optional `salt` controls opaque path ids and deterministic placeholders.
 If omitted, `redctx` creates or reuses a random 256-bit vault salt in user-local
@@ -1151,7 +1170,8 @@ A nominated span is redacted even inside a longer word (`123456` in
 are not ASCII letters or digits, so a value is also redacted inside a longer
 word that continues with accented or non-Latin letters (`Ádám` inside
 `éÁdám`, or `李明` inside `李明华`), and next to `İ`, `ı`, `ſ`, or the Kelvin
-sign. Configured terms use the same boundaries, except that their check is
+sign. Configured terms use the same boundaries, except that they also match
+right after an escaped line break or tab (`hi\nAcme`), and that their check is
 case-insensitive and so treats those four letters as ASCII letters: a
 configured `Ali` is not redacted in `Aliİ`. Like configured terms,
 placeholders treat values that differ only in ASCII whitespace or case as one
@@ -1713,13 +1733,19 @@ Example with a small local model:
 
 ```sh
 ollama pull gemma4:e4b
-redctx --root ../source-private discover context progress archive \
+redctx --root ../source-private discover \
   --model gemma4:e4b \
   --glob "*.md" \
   --output .agent-context-redactor.toml
 ```
 
-If you switch models, use the exact tag from `ollama list`.
+Name folders after `discover` to read only those. If you switch models, use the
+exact tag from `ollama list`.
+
+`discover` reads the first 80 files and the first 12,000 bytes of each, without
+saying what it left out. Raise `--max-files` and `--max-chars-per-file` for a
+larger folder. `--fail-on-truncation` stops at a file that is too long. Set
+the [model's context length](#set-the-models-context-length) to fit.
 
 Review the generated file before use. To avoid overwriting an existing config,
 the command refuses to write over `--output` unless `--force` is passed.
@@ -1728,14 +1754,12 @@ Discovery output is post-processed with generic cleanup rules. The cleanup
 does not include project-specific names; it only:
 
 - omits public/default-allowed terms that the redactor already allows;
-- moves other likely tool/package names to `allow` (model output only; terms
-  drafted with `--detector` are never moved to `allow`);
 - drops obvious filenames, meeting/ticket IDs, country-only values, job titles,
   and generic workflow/process labels;
 - strips role notes from full names such as `Alice Example (CIO)`;
 - ignores single first names by default because they over-redact;
-- never moves a value between clients, organizations, people and terms: the
-  detector's or model's category is kept.
+- never moves a value to another list: the detector's or model's category is
+  kept, so a lowercase code name such as `bluefin` stays in `terms`.
 
 Use `--raw-discovery` if you want the local model's categories with only basic
 dedupe. Either way, model values that do not occur in the sampled file are
@@ -1787,8 +1811,10 @@ redctx --root ../source-private discover context --endpoint http://localhost:114
 ```
 
 The command uses Ollama's local `/api/generate` endpoint with streaming disabled
-and JSON output requested. No hosted LLM is called by this feature. Non-loopback
-plain-http endpoints are refused unless you pass `--allow-remote-endpoint`,
+and JSON output requested. No hosted LLM is called as long as the model runs on
+this machine: an Ollama cloud model or an `https://` endpoint gets your raw text
+(`OLLAMA_NO_CLOUD=1` turns Ollama's cloud features off). Non-loopback plain-http
+endpoints are refused unless you pass `--allow-remote-endpoint`,
 because discovery payloads contain raw private text.
 
 ### Discover Terms From Mail
@@ -1869,16 +1895,78 @@ draft-only: `discover-update` never merges them, not even with
 text's proposals. `documents:` counts the messages classified, and
 `skipped_messages:` and `byte_cap_reached:` follow it.
 
+### Set The Model's Context Length
+
+`redctx` uses the context length that Ollama is set to, and Ollama's default is
+only 4,096 tokens on computers with less graphics memory. A 12,000-character
+file with its instructions and answer can need about 7,500. When the answer does
+not fit, the command stops with `Local LLM did not return a JSON object`; when
+the file does not fit, names are missed without an error. Set
+`OLLAMA_CONTEXT_LENGTH=16384` before Ollama starts, or give a model its own
+setting and pass `--model gemma4-16k`:
+
+```sh
+printf 'FROM gemma4:e4b\nPARAMETER num_ctx 16384\n' > Modelfile
+ollama create gemma4-16k -f Modelfile
+```
+
+While the model is loaded, `ollama ps` shows the length in use.
+
 ### Automate Incremental Config Updates
 
-Repository hooks can classify exact staged Git blobs without duplicating the
-MCP's discovery and merge policy. Supply one JSON object per line:
+`discover` drafts the config once. `redctx discover-update` then reads only the
+documents it is given and adds their names, so the config stays current without
+reading everything again. The script
+[examples/update_config.py](examples/update_config.py) runs it for new `.md` and
+`.txt` files (change `SUFFIXES` in it for others), either as a folder watcher:
+
+```sh
+python3 update_config.py ~/private-context --watch
+```
+
+or from a git hook, saved as `.git/hooks/pre-push` in the private folder and
+made executable. It reads the files in commits that no remote has yet, and
+stops the push if the update fails:
+
+```sh
+#!/bin/sh
+while read -r _ new _ _; do
+  case $new in 0000000000*) continue ;; esac  # a deleted branch
+  git log --format= --name-only -z --cc --diff-filter=AMR "$new" --not --remotes
+done | xargs -0 python3 /path/to/update_config.py "$PWD"
+```
+
+On Windows, write `python` instead of `python3`.
+
+Know these limits before you rely on it:
+
+- **A file is readable as soon as it is saved.** Until its update is done, which
+  takes 10 to 25 seconds per file on a desktop graphics card, only the built-in
+  rules and the names already in the config protect it. The same is true after a
+  failed update. Pause the agent while you add files if that matters.
+- **Each way covers only part.** The watcher sees what changes while it runs. The
+  hook sees what you push from the branch that is checked out, not what you
+  pull. For a file that both missed, run the script once with its name.
+- **Ordinary words can end up in `terms`**, such as `orders` when a system has
+  that name, and are then hidden everywhere, even if `allow` lists them. Delete
+  such a word from `terms`; a later file can add it again.
+- **Alias groups are left out**, so initials and nicknames such as `MK` can stay
+  readable. `--include-discovered-aliases` adds them; check the links it makes.
+- **Updates can overlap, but reload the config before you edit it.** Each update
+  adds its names to the config as it is at that moment. Saving an older copy from
+  an open editor overwrites them.
+- **An added name can change a placeholder.** A name that is already in
+  `organizations` and is later also found as a client gets the `CLIENT` one.
+
+To build your own hook, supply one JSON object per line. The `path` is only a
+label, and `sha256` is optional and not checked:
 
 ```json
 {"path":"private/meeting.md","text":"raw staged document text","sha256":"optional-source-digest"}
 ```
 
-Then call the hook-facing CLI:
+Then call the command. `--input-jsonl -` reads from standard input, the config
+paths are relative to `--root`, and `--seed-config` is optional:
 
 ```sh
 redctx --root ../source-private discover-update \
@@ -1893,13 +1981,18 @@ endpoint in a separate request. It drops model values that do not occur in
 that document (a case-insensitive substring match that keeps the document's
 casing), monotonically adds sensitive terms, keeps reviewed
 seed policy settings authoritative, preserves unrelated TOML tables and
-comments, and writes atomically. By default, model output cannot expand the
-allow-list.
+comments, and writes atomically. Comments inside the five term lists are lost.
+With a seed config, its `allow` list replaces the one in the target config, even
+when the seed has none. By default, model output cannot expand the allow-list;
+`--include-discovered-allow` permits it. `--dry-run` prints the merged config
+instead of writing it, and `--check` exits with 1 if it would change.
 
-Documents are never silently truncated. A document over
-`--max-chars-per-document`, or an input set over `--max-total-chars`, fails
-before the model is called. Set those limits to fit the selected model's actual
-context window. `--merge-only` applies a reviewed seed change without reading
+Documents are never silently truncated. More than `--max-files` documents (80), a
+document over `--max-chars-per-document` (12,000), or an input set over
+`--max-total-chars` fails before the model is called. Split a longer file into
+several documents, as the script does, and set the
+[model's context length](#set-the-models-context-length) to fit. Each request may
+take `--timeout` seconds (120). `--merge-only` applies a reviewed seed change without reading
 documents or calling Ollama.
 
 [Alias groups](#alias-groups) merge monotonically: groups already in the target
@@ -1941,6 +2034,9 @@ discovery = discover_documents(documents, client=client)
 update = build_discovery_update(existing_toml, discovery, seed_text=seed_toml)
 write_discovery_update(config_path, update)
 ```
+
+Read `existing_toml` just before `build_discovery_update`. Unlike the command,
+these functions do not lock the config, so run one at a time.
 
 Both interfaces intentionally handle raw private text and raw discovered names.
 Keep them local and outside an agent's accessible workspace. This feature

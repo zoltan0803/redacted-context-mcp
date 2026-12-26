@@ -102,6 +102,10 @@ redctx-mcp --root /work/source-private
 
 ## 4. Add Agent Guardrails
 
+The `examples/` files are in the
+[repository](https://github.com/zoltan0803/redacted-context-mcp/tree/main/examples),
+not in the installed package. Download them or clone the repository first.
+
 Create `agent-workdir/.claude/settings.local.json` from the example:
 
 ```sh
@@ -176,26 +180,28 @@ redctx --root /work/source-private mail list inbox --limit 10
 ```
 
 You can draft this file with a local Ollama model instead of writing all names
-manually:
+manually. Do this before you create it by hand: `discover` does not replace an
+existing file unless you pass `--force`.
 
 ```sh
 ollama pull gemma4:e4b
-redctx --root /work/source-private discover context progress archive \
+redctx --root /work/source-private discover \
   --model gemma4:e4b \
   --glob "*.md" \
   --output .agent-context-redactor.toml
 ```
 
 If you switch models, run `ollama list` and use the exact value shown in the
-`NAME` column for `--model`.
+`NAME` column for `--model`. If the command stops with `Local LLM did not return a
+JSON object`, or misses names in long files, raise the
+[model's context length](README.md#set-the-models-context-length).
 
 Review the generated file before use. It intentionally contains raw names, so
 run this yourself during setup rather than asking an agent to run it.
 
 The generated output is cleaned with generic rules that omit public terms
-already allowed by default, move other likely tool/package names to `allow`, and
-drop obvious filenames, meeting IDs, roles, countries, and generic
-workflow/process labels. Use `--raw-discovery` if you want the local model's
+already allowed by default and drop obvious filenames, meeting IDs, roles,
+countries, and generic workflow/process labels. Use `--raw-discovery` if you want the local model's
 unfiltered categories.
 
 ## 6. Verify
@@ -218,7 +224,21 @@ redacted_context: redctx-mcp --root ../source-private - Connected
 For Codex, start a session and use `/mcp` in the TUI to inspect configured MCP
 servers.
 
-## 7. Start The Agent
+## 7. Keep The Config Current
+
+The config knows only the names in the files that existed when you wrote it. Let
+a folder watcher or a git push hook add the names in new files:
+
+```sh
+python3 examples/update_config.py /work/source-private --watch
+```
+
+It sees only what changes while it runs.
+
+For the hook, and for what an automatic update leaves out, see
+[Automate Incremental Config Updates](README.md#automate-incremental-config-updates).
+
+## 8. Start The Agent
 
 ```sh
 cd /work/agent-workdir
