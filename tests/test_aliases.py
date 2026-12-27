@@ -67,7 +67,10 @@ class IsolatedEnvironment(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name).resolve()
+        # A fixed name: root name parts and their acronym are client terms, and
+        # a random one such as ``tmpq3_o1xz`` would redact the word "to".
+        self.root = Path(self.tmp.name).resolve() / "kb"
+        self.root.mkdir()
         self.state = tempfile.TemporaryDirectory()
         self.addCleanup(self.state.cleanup)
         environment = patch.dict(os.environ, {
